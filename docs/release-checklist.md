@@ -1,11 +1,11 @@
 # Release checklist
 
-Use this checklist before publishing `@ttiimmaahh/pi-xcode`.
+Use this checklist before publishing `@antiremy/pi-xcode`.
 
 ## Version and metadata
 
 - [ ] Confirm `package.json` version is correct.
-- [ ] Confirm package name is `@ttiimmaahh/pi-xcode`.
+- [ ] Confirm package name is `@antiremy/pi-xcode`.
 - [ ] Confirm npm package availability/ownership.
 - [ ] Confirm `description`, `keywords`, `license`, `repository`, `bugs`, `homepage`, `files`, `bin`, and `engines` are correct.
 - [ ] Confirm `LICENSE` is present and correct.
@@ -57,7 +57,7 @@ npm pack --dry-run --json
 Optionally install the generated tarball into a temporary project:
 
 ```bash
-npm install -g ./ttiimmaahh-pi-xcode-<version>.tgz
+npm install -g ./antiremy-pi-xcode-<version>.tgz
 pi-xcode --help
 ```
 

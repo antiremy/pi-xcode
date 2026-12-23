@@ -1,12 +1,14 @@
 # pi-xcode
 
+> This is a fork of [ttiimmaahh/pi-xcode](https://github.com/ttiimmaahh/pi-xcode) by Tim Pearson. [#2](https://github.com/ttiimmaahh/pi-xcode/pull/2) has been merged there. The fork adds [#3](https://github.com/ttiimmaahh/pi-xcode/pull/3), which waits for review, and newer work. If it all lands upstream, this fork will point you back there.
+
 Use the [Pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) as a custom ACP agent in Xcode Intelligence.
 
 `pi-xcode` is intentionally focused on Xcode. It speaks the Agent Client Protocol (ACP) shape Xcode expects over stdio, then embeds Pi through the Pi SDK. It is not currently intended to be a universal ACP compatibility layer for every ACP client.
 
 ## Status
 
-`pi-xcode` 0.2.4 updates the Xcode-launched ACP adapter for Pi 0.80.10. The integration supports:
+`pi-xcode` 0.3.0 runs on Pi 1.7 and the ACP SDK 2.12. The integration supports:
 
 - Xcode can add and launch `pi-xcode` as an ACP agent.
 - Xcode conversations stream Pi responses.
@@ -15,11 +17,12 @@ Use the [Pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-codin
 - Pi extension-registered providers are loaded before model selection.
 - Xcode-provided MCP tools are connected by default and manually validated for read, search, write/delete, and allowlist filtering.
 - Plan-mode workflows expose ACP `default`/`plan` modes and Claude-compatible plan tools (`EnterPlanMode`, `ExitPlanMode`, `TodoWrite`).
-- `ask_user_question` is bridged toward ACP form elicitation when available, with a manual chat fallback while Xcode 27 beta does not advertise `elicitation.form` to custom ACP agents.
+- `ask_user_question` is bridged toward ACP form elicitation when available, with a manual chat fallback for clients that do not advertise `elicitation.form`. Xcode 27.3 shows the native form.
+- Apple's own Xcode skills are loaded into Pi.
 
 ## Requirements
 
-- **Xcode 27 or newer.** Xcode custom ACP agents are an Xcode 27+ feature. Xcode 27 is currently beta-only; Xcode 26 and earlier cannot launch `pi-xcode` as an Intelligence custom agent.
+- **Xcode 27 or newer.** Xcode custom ACP agents are an Xcode 27+ feature. Xcode 26 and earlier cannot launch `pi-xcode` as an Intelligence custom agent.
 - **Node.js 22.19 or newer.** Node 24 is recommended and is used for release validation.
 - A working Pi configuration with an authenticated provider/model.
 
@@ -31,10 +34,44 @@ node --version
 
 ## Install
 
+There are two ways to install `pi-xcode`. Pick one.
+
+Coming from `@ttiimmaahh/pi-xcode`? Remove it first, since both install a `pi-xcode` command:
+
+```bash
+npm uninstall -g @ttiimmaahh/pi-xcode
+```
+
+### Option A: as a Pi package (recommended)
+
+Install it with Pi:
+
+```bash
+pi install npm:@antiremy/pi-xcode
+```
+
+Then start Pi and run:
+
+```text
+/xcode-setup
+```
+
+This writes a small launcher script to `~/.pi/agent/pi-xcode/bin/pi-xcode` and prints what to enter in Xcode. The launcher runs `pi-xcode` on the Pi you already have installed, so the two never drift apart. Pi also refreshes the launcher each time it starts, so a Pi or Node upgrade does not break it.
+
+Update it with the rest of your Pi packages:
+
+```bash
+pi update --extensions
+```
+
+The Xcode **Executable** path stays the same across updates.
+
+### Option B: as a global npm package
+
 Install the published package globally:
 
 ```bash
-npm install -g @ttiimmaahh/pi-xcode
+npm install -g @antiremy/pi-xcode
 ```
 
 Verify the executable is available:
@@ -48,21 +85,23 @@ pi-xcode --version
 Update an existing global install with:
 
 ```bash
-npm update -g @ttiimmaahh/pi-xcode
+npm update -g @antiremy/pi-xcode
 # or force the latest published version
-npm install -g @ttiimmaahh/pi-xcode@latest
+npm install -g @antiremy/pi-xcode@latest
 ```
 
-`pi-xcode` is a standalone ACP executable that Xcode launches directly. It is not currently loaded as a normal Pi extension package, so `pi update --extensions` does not update the globally installed `pi-xcode` binary unless you intentionally installed and pointed Xcode at a Pi-managed package copy. For the recommended setup, use npm's global update command above.
+This install brings its own copy of the Pi SDK. npm installs it for you as a peer dependency. If you set npm's `legacy-peer-deps` option, install `@earendil-works/pi-coding-agent` and `typebox` globally as well.
 
-For local development from a source checkout:
+### Local development
 
 ```bash
-git clone https://github.com/ttiimmaahh/pi-xcode.git
+git clone https://github.com/antiremy/pi-xcode.git
 cd pi-xcode
 npm install
 npm run build
 ```
+
+To try the Pi package from a checkout, run `pi install ./` in the repo after building, then `/xcode-setup` in Pi.
 
 Make sure Pi itself is authenticated/configured before launching from Xcode:
 
@@ -75,9 +114,27 @@ or configure provider API keys in your shell environment / Pi auth storage.
 
 ## Xcode setup
 
-> **Requires Xcode 27+.** If your Xcode Settings → Intelligence pane does not have custom agent support, you are probably running Xcode 26 or earlier. Install/use the Xcode 27 beta or newer before configuring `pi-xcode`.
+> **Requires Xcode 27+.** If your Xcode Settings → Intelligence pane does not have custom agent support, you are probably running Xcode 26 or earlier. Install Xcode 27 or newer before configuring `pi-xcode`.
 
-### Recommended setup: installed npm package
+### Setup with the Pi package
+
+Run `/xcode-setup` in Pi. Then configure Xcode:
+
+1. Open Xcode Settings.
+2. Go to **Intelligence**.
+3. In **Agents**, click **Add an Agent…**.
+4. Fill the sheet:
+
+   | Xcode field | Value |
+   | --- | --- |
+   | **Name** | `Pi` or `pi-xcode` |
+   | **Executable** | `~/.pi/agent/pi-xcode/bin/pi-xcode`, written out in full, like `/Users/you/.pi/agent/pi-xcode/bin/pi-xcode` |
+   | **Interpreter** | leave blank |
+   | **Arguments** | optional; enter one argv token per Xcode row |
+
+The launcher already holds the absolute Node path, so Xcode does not need an interpreter. The Arguments advice below applies to both setups.
+
+### Setup with the global npm package
 
 After installing globally, find the exact paths Xcode needs.
 
@@ -150,7 +207,7 @@ Use this only if you are developing `pi-xcode` from source rather than using the
 1. Build the local checkout:
 
    ```bash
-   git clone https://github.com/ttiimmaahh/pi-xcode.git
+   git clone https://github.com/antiremy/pi-xcode.git
    cd pi-xcode
    npm install
    npm run build
@@ -286,9 +343,39 @@ XcodeWrite,UpdateTargetBuildSetting,DeviceInteractionStartSession
 --no-xcode-mcp
 --xcode-mcp-tools <comma,separated,allowlist>
 --exclude-xcode-mcp-tools <comma,separated,denylist>
+--no-xcode-skills
+--no-subagent-hold
+--xcode-file-writes
 ```
 
 `--flag=value` is supported for value flags, but separate Xcode rows are easier to inspect and less error-prone.
+
+## Messages sent while Pi is working
+
+Xcode 27 does not pass mid-turn messages to custom ACP agents. It queues them and sends them when the turn ends. `pi-xcode` works around this in two ways:
+
+- If Xcode cancels a turn and sends a new message within 1.5 seconds, Pi keeps working and gets the new message as a steer. A plain Stop still aborts Pi after 1.5 seconds.
+- While background subagents run, the Xcode turn stays open so their results show up live. Xcode only shows agent updates during an open turn. To send a message during this wait, press Stop and then send. Pi is idle, so nothing is lost, and the subagents keep running.
+- The hold has no time limit while subagents make progress. It ends after 10 minutes with no new turns, tools or status changes from any subagent. Paused or detached runs do not hold the turn.
+- Subagent progress comes from the [pi-subagents](https://www.npmjs.com/package/pi-subagents) extension (its `subagent-async` widget). Without it, there is nothing to hold for.
+- Files that background subagents edit or write show up as diff cards, labeled with the subagent's name. Changes made while no turn is open appear at the start of your next turn. Subagent writes are diffed against the last git commit, so a card can include your own uncommitted edits to that file. A write to an untracked file shows as a new file.
+- Pass `--no-subagent-hold` to end the turn as soon as Pi's main agent is idle. Queued messages then go through right away, but subagent results stay hidden until your next message.
+
+## Reviewing changes
+
+Xcode's review pane compares a copy of each file from before an edit with one from after it. `pi-xcode` waits for Xcode to take the first copy before Pi's `edit` or `write` touches the file.
+
+- If Xcode does not answer within 1 second, Pi goes ahead.
+- Subagent edits show as cards but not in the review pane, because `pi-xcode` hears about them after the file is written.
+- Files changed by `bash` commands do not show in either place.
+
+## Editing through Xcode (experimental)
+
+Pass `--xcode-file-writes` to send Pi's `edit` and `write` changes through Xcode's ACP file methods (`fs/read_text_file`, `fs/write_text_file`) instead of writing to disk directly.
+
+- Edits start from the text Xcode has open, including unsaved changes.
+- If Xcode refuses a write, for example a path outside the workspace, Pi writes to disk instead and logs it.
+- Pi's `read` tool still reads from disk.
 
 ## Debug logs
 
@@ -388,12 +475,43 @@ Validated tools include:
 
 Xcode may also expose build, run, test, device/simulator, target setting, entitlement, localization, documentation, and diagnostics tools. These can affect your project or connected devices. Use `--xcode-mcp-tools`, `--exclude-xcode-mcp-tools`, or `--no-xcode-mcp` if you want a narrower tool surface.
 
+### Using Xcode tools from terminal Pi (pi-mcp-adapter)
+
+To reach the same Xcode tools from normal `pi` in a terminal, add Xcode's bridge to `pi-mcp-adapter` as a server named `xcode`:
+
+```json
+{
+  "mcpServers": {
+    "xcode": {
+      "command": "/Applications/Xcode.app/Contents/Developer/usr/bin/mcpbridge",
+      "args": [],
+      "lifecycle": "lazy-keep-alive",
+      "directTools": false
+    }
+  }
+}
+```
+
+- Use the full `mcpbridge` path. `xcrun mcpbridge` fails when `xcode-select` points at the Command Line Tools.
+- Xcode must be running with a project open, or use Xcode 27's headless `mcp-server`. Check it with `/Applications/Xcode.app/Contents/Developer/usr/bin/mcp-server status`.
+- Inside Xcode, `pi-xcode` already has these tools natively, so it hides the adapter's `mcp__xcode` tools to avoid a second bridge.
+
+## Xcode skills
+
+Xcode ships skills written by Apple, such as `swiftui-specialist`, `xctrace` and `translation`. When a session starts, `pi-xcode` asks the Xcode that launched it for them and gives them to Pi.
+
+- They come from your copy of Xcode, so they stay in step with it. `pi-xcode` does not ship them.
+- Your own Pi skills win when two share a name.
+- Apple's text sometimes says `xcode-integration:translation`. In Pi that skill is just `translation`.
+- If Xcode does not hand them over, the session starts without them and the debug log says why.
+- Pass `--no-xcode-skills` to turn them off.
+
 ## Known limitations
 
 - Compatibility is targeted at Xcode first, not every ACP client.
 - MCP support currently targets stdio MCP servers, especially Xcode's `xcode-tools` server.
 - Session persistence uses normal Pi session storage for the Xcode project `cwd`.
-- `session/load` and `session/resume` are not advertised yet.
+- `session/load` and `session/resume` reopen a saved Pi session by id. Load replays the chat history to Xcode. Sessions that never got a reply are not saved, so they cannot be reopened.
 - Audio prompt blocks are currently omitted with a text note.
 - Tool-call translation is intentionally pragmatic and may be refined after observing Xcode UI behavior.
 
@@ -413,17 +531,25 @@ PI_XCODE_SMOKE_PROMPT=1 npm run smoke
 
 ## Updating
 
-For the recommended global npm install, update with:
+For the Pi package install, update with:
 
 ```bash
-npm update -g @ttiimmaahh/pi-xcode
+pi update --extensions
+```
+
+The launcher path does not change, so Xcode needs no changes. If `pi-xcode` ever stops launching after you move or reinstall Pi or Node, run `/xcode-setup` again.
+
+For the global npm install, update with:
+
+```bash
+npm update -g @antiremy/pi-xcode
 pi-xcode --version
 ```
 
 If npm reports no update but you want to force the newest published version:
 
 ```bash
-npm install -g @ttiimmaahh/pi-xcode@latest
+npm install -g @antiremy/pi-xcode@latest
 ```
 
 Xcode stores the executable path you configured in Intelligence settings. If `command -v pi-xcode` points to the same path after updating, no Xcode setting changes are needed. If your Node/npm manager changes the global bin path, update Xcode's **Executable** field to the new `command -v pi-xcode` output.
@@ -434,14 +560,14 @@ Xcode stores the executable path you configured in Intelligence settings. If `co
 
 ```bash
 pi-xcode --version
-npm view @ttiimmaahh/pi-xcode version
+npm view @antiremy/pi-xcode version
 ```
 
-Release notes are published in `CHANGELOG.md`, GitHub Releases, and npm package versions. Because `pi-xcode` runs as a standalone Xcode ACP agent rather than a Pi-loaded extension, Pi's extension updater is not the primary update channel.
+Release notes are published in `CHANGELOG.md`, GitHub Releases, and npm package versions. With the Pi package install, Pi shows new changelog entries after `pi update --extensions`.
 
 ## Releasing
 
-This repo follows the same tag-driven release process as the other `ttiimmaahh` Pi extensions:
+Releases are tag-driven:
 
 1. Ensure `npm run check` and `npm run pack:dry-run` pass locally.
 2. Update `CHANGELOG.md` for the release.
@@ -449,7 +575,9 @@ This repo follows the same tag-driven release process as the other `ttiimmaahh` 
 4. Push with `git push --follow-tags`.
 5. The tag-triggered GitHub Actions workflow verifies the tag, runs checks, publishes to npm using Trusted Publishing/OIDC, and creates a GitHub Release.
 
-One-time npm setup: configure `ttiimmaahh/pi-xcode` and `.github/workflows/publish.yml` as a Trusted Publisher for the `@ttiimmaahh/pi-xcode` package on npmjs.com.
+The first release must be published by hand with `npm login` and `npm publish`, because npm only accepts a Trusted Publisher for a package that already exists. Push the tag after that: the workflow sees the version on npm, skips the publish and creates the GitHub Release.
+
+One-time npm setup after the first release: configure `antiremy/pi-xcode` and `.github/workflows/publish.yml` as a Trusted Publisher for the `@antiremy/pi-xcode` package on npmjs.com.
 
 ## License
 

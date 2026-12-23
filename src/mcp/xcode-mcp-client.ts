@@ -2,6 +2,7 @@ import type * as acp from "@agentclientprotocol/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { DebugLogger } from "../types.js";
+import { readPackageVersion } from "../util/version.js";
 
 export type XcodeMcpTool = Awaited<
 	ReturnType<Client["listTools"]>
@@ -28,7 +29,7 @@ export async function connectXcodeMcpServer(
 	}
 
 	const env = mergeEnvironment(server.env);
-	const client = new Client({ name: "pi-xcode", version: "0.1.0" });
+	const client = new Client({ name: "pi-xcode", version: readPackageVersion() });
 	const transport = new StdioClientTransport({
 		command: server.command,
 		args: server.args,
