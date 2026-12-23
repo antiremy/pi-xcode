@@ -569,11 +569,22 @@ Release notes are published in `CHANGELOG.md`, GitHub Releases, and npm package 
 
 Releases are tag-driven:
 
-1. Ensure `npm run check` and `npm run pack:dry-run` pass locally.
+1. Start a branch from `main`.
 2. Update `CHANGELOG.md` for the release.
-3. Run `npm version patch` (or `minor` / `major`) to update package metadata, create a commit, and tag `vX.Y.Z`.
-4. Push with `git push --follow-tags`.
-5. The tag-triggered GitHub Actions workflow verifies the tag, runs checks, publishes to npm using Trusted Publishing/OIDC, and creates a GitHub Release.
+3. Run `npm version patch --no-git-tag-version` (or `minor` / `major`). This changes the version but makes no commit and no tag.
+4. Ensure `npm run check` and `npm run pack:dry-run` pass locally.
+5. Commit, open a pull request, and merge it once the Linux check passes. `main` takes no direct pushes.
+6. Tag the merged commit on `main` and push only the tag. Here `fork` is the git remote for `antiremy/pi-xcode`:
+
+   ```bash
+   git fetch fork main
+   git tag -a vX.Y.Z fork/main -m "vX.Y.Z"
+   git push fork vX.Y.Z
+   ```
+
+7. The tag-triggered GitHub Actions workflow verifies the tag, runs checks, publishes to npm using Trusted Publishing/OIDC, and creates a GitHub Release.
+
+Check the tag before you push it. Version tags are locked, so they can't be moved or deleted.
 
 The first release must be published by hand with `npm login` and `npm publish`, because npm only accepts a Trusted Publisher for a package that already exists. Push the tag after that: the workflow sees the version on npm, skips the publish and creates the GitHub Release.
 

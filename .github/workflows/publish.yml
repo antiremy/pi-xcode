@@ -1,7 +1,7 @@
 name: Publish
 
-# Tag-driven release. Bump the version locally with `npm version <patch|minor|major>`
-# (which commits package.json + tags vX.Y.Z), then `git push --follow-tags`.
+# Tag-driven release. Bump the version in a pull request, merge it, then tag the
+# merged commit on main as vX.Y.Z and push the tag (see README "Releasing").
 # This workflow fires on the v* tag, verifies the tag matches package.json,
 # checks the package, publishes to npm, and creates a matching GitHub Release.
 #
