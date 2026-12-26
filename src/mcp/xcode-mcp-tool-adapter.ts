@@ -26,7 +26,9 @@ export function adaptXcodeMcpTools(
 		name: tool.name,
 		label: tool.annotations?.title ?? tool.name,
 		description: tool.description ?? `Xcode MCP tool: ${tool.name}`,
-		promptSnippet: tool.description ?? `Use ${tool.name} through Xcode MCP.`,
+		promptSnippet:
+			firstSentence(tool.description) ??
+			`Use ${tool.name} through Xcode MCP.`,
 		parameters: asTypeBoxSchema(tool.inputSchema),
 		prepareArguments: (args) => asRecord(args),
 		executionMode: tool.annotations?.destructiveHint
@@ -117,6 +119,12 @@ export function adaptXcodeMcpTools(
 			};
 		},
 	}));
+}
+
+function firstSentence(text: string | undefined): string | undefined {
+	const paragraph = text?.trim().split(/\n\s*\n/)[0]?.replace(/\s+/g, " ");
+	if (!paragraph) return undefined;
+	return paragraph.match(/^.*?[.!?](?=\s+[A-Z]|$)/)?.[0] ?? paragraph;
 }
 
 function asTypeBoxSchema(schema: XcodeMcpTool["inputSchema"]): TSchema {

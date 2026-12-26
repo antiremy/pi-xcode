@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- New sessions start faster. Pi now sets itself up while Xcode lists its tools, instead of after.
+- Xcode tool descriptions no longer go to the model twice. The system prompt now holds only the first sentence of each one. The full text still comes with the tool itself.
+
+### Fixed
+
+- A slow Xcode no longer leaves a session without its tools so easily. `pi-xcode` now tries the connection a second time. If that fails too, it says so in the chat with your first message.
+- A failed Xcode tools connection is now closed instead of left running.
+
 ## 0.3.0 - 2026-12-22
 
 First release of the fork, published as `@antiremy/pi-xcode`. It picks up where `@ttiimmaahh/pi-xcode` 0.2.4 left off.

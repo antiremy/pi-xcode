@@ -440,6 +440,7 @@ export class XcodeAgent {
 				void this.sendUpdate(notification);
 			}
 			this.subagentFiles.drain(params.sessionId);
+			this.warnAboutFailedMcpServers(managed);
 			this.sendFirstTitle(
 				managed,
 				planRequest.isPlanRequest ? planRequest.text : prompt.text,
@@ -763,6 +764,20 @@ export class XcodeAgent {
 			}
 		});
 		this.sessionSubscriptions.set(sessionId, unsubscribe);
+	}
+
+	private warnAboutFailedMcpServers(managed: ManagedPiSession): void {
+		const failed = managed.mcpManager?.takeFailedServers() ?? [];
+		if (failed.length === 0) return;
+		void this.sendUpdate(
+			createVisiblePiErrorUpdate(
+				managed.acpSessionId,
+				formatExtensionNotice(
+					`Could not connect to ${failed.join(", ")}. Its tools are missing from this conversation. Start a new conversation to try again.\n\n`,
+					"warning",
+				),
+			),
+		);
 	}
 
 	private sendUsage(managed: ManagedPiSession): void {
