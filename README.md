@@ -1,6 +1,6 @@
 # pi-xcode
 
-> This is a fork of [ttiimmaahh/pi-xcode](https://github.com/ttiimmaahh/pi-xcode) by Tim Pearson. [#2](https://github.com/ttiimmaahh/pi-xcode/pull/2) has been merged there. This fork adds [#3](https://github.com/ttiimmaahh/pi-xcode/pull/3) and newer work, and is now maintained on its own. Please report problems with it [here](https://github.com/antiremy/pi-xcode/issues).
+> This project began as a fork of [ttiimmaahh/pi-xcode](https://github.com/ttiimmaahh/pi-xcode) by Tim Pearson. It is now its own project, with its own features and releases. Some work may be shared with the original, but this one will keep going either way. Please report problems with it [here](https://github.com/antiremy/pi-xcode/issues).
 
 Use the [Pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) as a custom ACP agent in Xcode Intelligence.
 
