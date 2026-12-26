@@ -73,30 +73,28 @@ export class PiSessionManager {
 		const sessionManager = existingSessionId
 			? this.openExistingSession(cwd, existingSessionId)
 			: SessionManager.create(cwd);
-		const [mcpManager, xcodeSkillPaths] = await Promise.all([
-			XcodeMcpManager.connect(mcpServers, cwd, this.options, this.logger),
-			findXcodeSkillPaths(mcpServers, this.options, this.logger),
-		]);
 		const settingsManager = SettingsManager.create(cwd);
 		let acpSessionId: string | undefined;
 		const getSessionId = () => acpSessionId;
-		const services = await createAgentSessionServices({
+		const connectingMcp = XcodeMcpManager.connect(
+			mcpServers,
 			cwd,
-			settingsManager,
-			resourceLoaderOptions: {
-				additionalSkillPaths: xcodeSkillPaths,
-				extensionFactories: [
-					createEditBaselineExtension({
-						cwd,
-						getSessionId,
-						getConnection: () => this.hooks?.getConnection(),
-						clientCanEditFiles: () =>
-							this.hooks?.clientCanEditFiles?.() ?? false,
-						logger: this.logger,
-					}),
-				],
-			},
-		});
+			this.options,
+			this.logger,
+		);
+		let services: AgentSessionServices;
+		try {
+			services = await this.createServices(
+				cwd,
+				settingsManager,
+				mcpServers,
+				getSessionId,
+			);
+		} catch (error) {
+			await (await connectingMcp)?.dispose();
+			throw error;
+		}
+		const mcpManager = await connectingMcp;
 		const configuredModels = services.modelRuntime.getModels();
 		const availableModels = await services.modelRuntime.getAvailable();
 		this.logger.log("Pi services created", {
@@ -256,6 +254,35 @@ export class PiSessionManager {
 			skillCount: services.resourceLoader.getSkills().skills.length,
 		});
 		return managed;
+	}
+
+	private async createServices(
+		cwd: string,
+		settingsManager: SettingsManager,
+		mcpServers: acp.McpServer[] | undefined,
+		getSessionId: () => string | undefined,
+	): Promise<AgentSessionServices> {
+		return createAgentSessionServices({
+			cwd,
+			settingsManager,
+			resourceLoaderOptions: {
+				additionalSkillPaths: await findXcodeSkillPaths(
+					mcpServers,
+					this.options,
+					this.logger,
+				),
+				extensionFactories: [
+					createEditBaselineExtension({
+						cwd,
+						getSessionId,
+						getConnection: () => this.hooks?.getConnection(),
+						clientCanEditFiles: () =>
+							this.hooks?.clientCanEditFiles?.() ?? false,
+						logger: this.logger,
+					}),
+				],
+			},
+		});
 	}
 
 	private openExistingSession(cwd: string, sessionId: string): SessionManager {

@@ -4,6 +4,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import type { DebugLogger } from "../types.js";
 import { readPackageVersion } from "../util/version.js";
 
+const LIST_TOOLS_TIMEOUT_MS = 5000;
+
 export type XcodeMcpTool = Awaited<
 	ReturnType<Client["listTools"]>
 >["tools"][number];
@@ -19,6 +21,7 @@ export async function connectXcodeMcpServer(
 	server: acp.McpServer,
 	cwd: string,
 	logger: DebugLogger,
+	listTimeoutMs = LIST_TOOLS_TIMEOUT_MS,
 ): Promise<ConnectedXcodeMcpServer | undefined> {
 	if (!("command" in server)) {
 		logger.log("Skipping non-stdio MCP server", {
@@ -53,13 +56,20 @@ export async function connectXcodeMcpServer(
 		cwd,
 	});
 
-	await client.connect(transport);
-	logger.log("Connected MCP stdio server", {
-		name: server.name,
-		pid: transport.pid,
-	});
-
-	const tools = await listAllTools(client);
+	let tools: XcodeMcpTool[];
+	try {
+		await client.connect(transport);
+		logger.log("Connected MCP stdio server", {
+			name: server.name,
+			pid: transport.pid,
+		});
+		tools = await listAllTools(client, listTimeoutMs);
+	} catch (error) {
+		void client.close().catch((closeError) => {
+			logger.error("Failed to close MCP server", closeError);
+		});
+		throw error;
+	}
 	logger.log("Listed MCP tools", {
 		server: server.name,
 		toolCount: tools.length,
@@ -82,12 +92,15 @@ export async function connectXcodeMcpServer(
 	};
 }
 
-async function listAllTools(client: Client): Promise<XcodeMcpTool[]> {
+async function listAllTools(
+	client: Client,
+	timeout: number,
+): Promise<XcodeMcpTool[]> {
 	const allTools: XcodeMcpTool[] = [];
 	let cursor: string | undefined;
 	do {
 		const result = await client.listTools(cursor ? { cursor } : undefined, {
-			timeout: 5000,
+			timeout,
 		});
 		allTools.push(...result.tools);
 		cursor = result.nextCursor;

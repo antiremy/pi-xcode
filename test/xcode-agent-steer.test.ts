@@ -41,12 +41,17 @@ class FakeSession {
 	}
 }
 
-const fake = { session: new FakeSession() };
+const fake = { session: new FakeSession(), failedServers: [] as string[] };
 
 vi.mock("../src/pi-session-manager.js", () => ({
 	PiSessionManager: class {
 		getSession() {
-			return { acpSessionId: "s1", cwd: "/tmp", session: fake.session };
+			return {
+				acpSessionId: "s1",
+				cwd: "/tmp",
+				session: fake.session,
+				mcpManager: { takeFailedServers: () => fake.failedServers.splice(0) },
+			};
 		}
 		findSession() {
 			return this.getSession();
@@ -162,5 +167,29 @@ describe("steering through cancel and resend", () => {
 		expect(fake.session.prompts).toEqual([
 			{ text: "hello", streamingBehavior: undefined },
 		]);
+	});
+});
+
+describe("missing Xcode tools", () => {
+	it("warns in the first turn only", async () => {
+		fake.session = new FakeSession();
+		fake.failedServers = ["xcode-tools"];
+		const updates: unknown[] = [];
+		const agent = new XcodeAgent({}, logger);
+		agent.attachConnection({
+			sessionUpdate: async (update: unknown) => {
+				updates.push(update);
+			},
+		} as unknown as AcpClient);
+		for (const text of ["one", "two"]) {
+			const turn = agent.prompt(promptRequest(text));
+			await vi.waitFor(() => expect(fake.session.isStreaming).toBe(true));
+			fake.session.completeTurn();
+			await turn;
+		}
+		const warnings = updates.filter((update) =>
+			JSON.stringify(update).includes("Could not connect to xcode-tools"),
+		);
+		expect(warnings).toHaveLength(1);
 	});
 });

@@ -9,6 +9,7 @@ export class XcodeMcpManager {
 	private readonly connectedServers: ConnectedXcodeMcpServer[] = [];
 	private readonly customTools: Array<ToolDefinition<any, any, any>> = [];
 	private readonly toolServers = new Map<string, string>();
+	private failedServers: string[] = [];
 
 	private constructor(private readonly logger: DebugLogger) {}
 
@@ -30,7 +31,7 @@ export class XcodeMcpManager {
 		const manager = new XcodeMcpManager(logger);
 		for (const server of stdioServers) {
 			try {
-				const connected = await connectXcodeMcpServer(server, cwd, logger);
+				const connected = await connectWithRetry(server, cwd, logger);
 				if (!connected) continue;
 				manager.connectedServers.push(connected);
 				const selectedTools = manager.claimToolNames(
@@ -62,6 +63,7 @@ export class XcodeMcpManager {
 				);
 			} catch (error) {
 				logger.error("Failed to connect MCP server", error);
+				manager.failedServers.push(server.name);
 			}
 		}
 
@@ -71,7 +73,13 @@ export class XcodeMcpManager {
 			customTools: manager.customTools.map((tool) => tool.name),
 		});
 
-		return manager.connectedServers.length > 0 ? manager : undefined;
+		return manager;
+	}
+
+	takeFailedServers(): string[] {
+		const failed = this.failedServers;
+		this.failedServers = [];
+		return failed;
 	}
 
 	getCustomTools(): Array<ToolDefinition<any, any, any>> {
@@ -119,6 +127,19 @@ export class XcodeMcpManager {
 		} catch (error) {
 			this.logger.error("Failed to close MCP server", error);
 		}
+	}
+}
+
+async function connectWithRetry(
+	server: acp.McpServer,
+	cwd: string,
+	logger: DebugLogger,
+): Promise<ConnectedXcodeMcpServer | undefined> {
+	try {
+		return await connectXcodeMcpServer(server, cwd, logger);
+	} catch (error) {
+		logger.error("MCP server connection failed, retrying once", error);
+		return connectXcodeMcpServer(server, cwd, logger);
 	}
 }
 
