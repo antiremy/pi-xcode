@@ -368,7 +368,7 @@ describe("diff artifacts", () => {
 });
 
 describe("TodoWrite ACP plan bridge", () => {
-	it("sends ACP plan updates for Claude-compatible TodoWrite calls", async () => {
+	it("parses plan entries in TodoWrite without duplicating ACP session updates", async () => {
 		const updates: unknown[] = [];
 		const connection: AcpClient = {
 			createElicitation: async () => ({ action: "cancel" }),
@@ -391,21 +391,54 @@ describe("TodoWrite ACP plan bridge", () => {
 		expect(result.details?.entries).toEqual([
 			{ content: "Implement", priority: "medium", status: "in_progress" },
 		]);
-		expect(updates).toEqual([
-			{
-				sessionId: "session-1",
-				update: {
-					sessionUpdate: "plan",
-					entries: [
-						{ content: "Implement", priority: "medium", status: "in_progress" },
-					],
-				},
-			},
-		]);
+		expect(updates).toEqual([]);
+	});
+
+	it("supports clearing todos with an empty list", async () => {
+		const tool = createTodoWriteTool();
+		const result = await tool.execute(
+			"tool-2",
+			{ todos: [] },
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(result.details?.entries).toEqual([]);
+		expect(
+			result.content[0]?.type === "text" ? result.content[0].text : "",
+		).toBe("Cleared all todos.");
 	});
 });
 
 describe("WebSearch compatibility alias", () => {
+	it("forwards directly to Pi's native web_search tool when available", async () => {
+		const calls: unknown[] = [];
+		const tool = createWebSearchTool({
+			getDelegate: () =>
+				({
+					execute: async (_id: string, params: unknown) => {
+						calls.push(params);
+						return {
+							content: [{ type: "text", text: "Search result from Pi" }],
+						};
+					},
+				}) as never,
+		});
+		const result = await tool.execute(
+			"tool-1",
+			{ query: "Xcode ACP agents", allowed_domains: ["developer.apple.com"] },
+			undefined,
+			undefined,
+			{} as never,
+		);
+		expect(calls).toEqual([
+			{ query: "Xcode ACP agents", allowed_domains: ["developer.apple.com"] },
+		]);
+		expect(result.content).toEqual([
+			{ type: "text", text: "Search result from Pi" },
+		]);
+	});
+
 	it("keeps Claude-style WebSearch calls from falling through as unknown tools", async () => {
 		const tool = createWebSearchTool();
 		expect(tool.name).toBe("WebSearch");
@@ -608,8 +641,8 @@ describe("plan progress", () => {
 		]);
 	});
 
-	it("emits ACP plan updates instead of generic tool calls for todo tools", () => {
-		const notifications = piEventToAcpUpdates(
+	it("emits one TodoWrite card and ACP plan update without an orphaned end update", () => {
+		const startNotifications = piEventToAcpUpdates(
 			"session-1",
 			{
 				type: "tool_execution_start",
@@ -619,7 +652,22 @@ describe("plan progress", () => {
 			} as never,
 			"/work/project",
 		);
-		expect(notifications).toEqual([
+		expect(startNotifications).toEqual([
+			{
+				sessionId: "session-1",
+				update: {
+					sessionUpdate: "tool_call",
+					toolCallId: "tool-1",
+					title: "TodoWrite",
+					kind: "think",
+					status: "completed",
+					rawInput: {
+						todos: [
+							{ content: "Step 1", status: "pending", activeForm: "Step 1" },
+						],
+					},
+				},
+			},
 			{
 				sessionId: "session-1",
 				update: {
@@ -630,6 +678,36 @@ describe("plan progress", () => {
 				},
 			},
 		]);
+		expect(
+			piEventToAcpUpdates(
+				"session-1",
+				{
+					type: "tool_execution_end",
+					toolCallId: "tool-1",
+					toolName: "TodoWrite",
+					result: { content: [{ type: "text", text: "Updated 1 todo." }] },
+					isError: false,
+				} as never,
+				"/work/project",
+			),
+		).toEqual([]);
+	});
+
+	it("clears the plan panel when TodoWrite receives an empty list", () => {
+		const notifications = piEventToAcpUpdates(
+			"session-1",
+			{
+				type: "tool_execution_start",
+				toolCallId: "tool-clear",
+				toolName: "todo_write",
+				args: { todos: [] },
+			} as never,
+			"/work/project",
+		);
+		expect(notifications[1]?.update).toEqual({
+			sessionUpdate: "plan",
+			entries: [],
+		});
 	});
 
 	it("ignores the todo tool on the input path so results own the plan", () => {

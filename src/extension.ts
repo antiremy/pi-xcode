@@ -1,5 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { formatDoctorReport, runDoctor } from "./doctor.js";
 import { AGENT_ENV, findHostPiDir, stablePath } from "./host-pi.js";
 import { defaultLauncherPath, writeLauncher, type LauncherTarget } from "./launcher.js";
 
@@ -20,7 +22,23 @@ export default function piXcode(pi: ExtensionAPI): void {
 		handler: async (_args, ctx) => {
 			try {
 				const launcherPath = refreshLauncher();
-				ctx.ui.notify(setupInstructions(launcherPath), "info");
+				const copied = copyToClipboard(launcherPath);
+				ctx.ui.notify(setupInstructions(launcherPath, copied), "info");
+			} catch (error) {
+				ctx.ui.notify(errorMessage(error), "error");
+			}
+		},
+	});
+
+	pi.registerCommand("xcode-doctor", {
+		description: "Check pi-xcode, Xcode 27+, mcpbridge, and Pi model setup",
+		handler: async (_args, ctx) => {
+			try {
+				const report = await runDoctor({ cwd: ctx.cwd });
+				ctx.ui.notify(
+					formatDoctorReport(report),
+					report.ok ? "info" : "warning",
+				);
 			} catch (error) {
 				ctx.ui.notify(errorMessage(error), "error");
 			}
@@ -48,11 +66,32 @@ function currentTarget(): LauncherTarget {
 	};
 }
 
-function setupInstructions(launcherPath: string): string {
+export function copyToClipboard(
+	text: string,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
+	if (platform !== "darwin") return false;
+	try {
+		const result = spawnSync("pbcopy", [], {
+			input: text,
+			encoding: "utf8",
+			timeout: 2000,
+		});
+		return result.status === 0;
+	} catch {
+		return false;
+	}
+}
+
+export function setupInstructions(
+	launcherPath: string,
+	copied = false,
+): string {
+	const copiedNote = copied ? " (copied to clipboard)" : "";
 	return [
 		"pi-xcode is ready. In Xcode, open Settings > Intelligence > Agents > Add an Agent... and enter:",
 		"",
-		`  Executable:  ${launcherPath}`,
+		`  Executable:  ${launcherPath}${copiedNote}`,
 		"  Interpreter: leave blank",
 		"  Arguments:   optional, one token per row, such as --debug",
 		"",

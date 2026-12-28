@@ -49,7 +49,7 @@ const editEnd = {
 };
 
 describe("subagent file changes", () => {
-	it("sends a subagent's edits as diff cards in the parent session", () => {
+	it("sends a subagent's edits as diff cards in the parent session", async () => {
 		const { changes, sent, events, work } = setup();
 		events("run-1", [
 			{ type: "subagent.run.started", cwd: work },
@@ -57,7 +57,7 @@ describe("subagent file changes", () => {
 			editStart("A.swift"),
 			editEnd,
 		]);
-		changes.sync("s1", "/elsewhere", [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", "/elsewhere", [{ id: "run-1", label: "worker", outcome: "running" as const }]);
 
 		expect(sent).toHaveLength(2);
 		expect(sent[0]).toMatchObject({
@@ -79,37 +79,37 @@ describe("subagent file changes", () => {
 		changes.dispose();
 	});
 
-	it("waits for an open turn, then catches up", () => {
+	it("waits for an open turn, then catches up", async () => {
 		const { changes, sent, state, events, work } = setup({ live: false });
 		events("run-1", [editStart(join(work, "A.swift"))]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
 		expect(sent).toHaveLength(0);
 
 		state.live = true;
-		changes.drain("s1");
+		await changes.drain("s1");
 		expect(sent).toHaveLength(1);
 		events("run-1", [editEnd]);
-		changes.drain("s1");
+		await changes.drain("s1");
 		expect(sent).toHaveLength(2);
 		changes.dispose();
 	});
 
-	it("keeps partial lines until they are complete", () => {
+	it("keeps partial lines until they are complete", async () => {
 		const { changes, sent, events, work, root } = setup();
 		events("run-1", []);
 		const line = JSON.stringify(editStart(join(work, "A.swift")));
 		const path = join(root, "run-1", "events.jsonl");
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
 		appendFileSync(path, line.slice(0, 20));
-		changes.drain("s1");
+		await changes.drain("s1");
 		expect(sent).toHaveLength(0);
 		appendFileSync(path, `${line.slice(20)}\n`);
-		changes.drain("s1");
+		await changes.drain("s1");
 		expect(sent).toHaveLength(1);
 		changes.dispose();
 	});
 
-	it("shows a write to an untracked file as new", () => {
+	it("shows a write to an untracked file as new", async () => {
 		const { changes, sent, events, work } = setup();
 		const path = join(work, "New.swift");
 		writeFileSync(path, "after");
@@ -121,16 +121,17 @@ describe("subagent file changes", () => {
 				args: { path, content: "after" },
 			},
 		]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
 		expect(sent[0]?.update).toMatchObject({
 			content: [{ type: "diff", path, oldText: null, newText: "after" }],
 		});
 		changes.dispose();
 	});
 
-	it("diffs a write to a tracked file against the last commit", () => {
+	it("diffs a write to a tracked file against the last commit, including relative paths", async () => {
 		const { changes, sent, events, work } = setup();
-		const path = join(work, "Old.swift");
+		mkdirSync(join(work, "Sources"), { recursive: true });
+		const path = join(work, "Sources", "Old.swift");
 		writeFileSync(path, "before");
 		const git = (...args: string[]) =>
 			execFileSync("git", ["-C", work, ...args], { stdio: "ignore" });
@@ -139,25 +140,26 @@ describe("subagent file changes", () => {
 		git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x");
 		writeFileSync(path, "after");
 		events("run-1", [
+			{ type: "subagent.run.started", cwd: work },
 			{
 				type: "tool_execution_start",
 				toolCallId: "call-1",
 				toolName: "write",
-				args: { path, content: "after" },
+				args: { path: "Sources/Old.swift", content: "after" },
 			},
 		]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", "/elsewhere", [{ id: "run-1", label: "worker", outcome: "running" as const }]);
 		expect(sent[0]?.update).toMatchObject({
-			content: [{ type: "diff", oldText: "before", newText: "after" }],
+			content: [{ type: "diff", path, oldText: "before", newText: "after" }],
 		});
 		changes.dispose();
 	});
 
-	it("uses child sessions when the client supports subagents", () => {
+	it("uses child sessions when the client supports subagents", async () => {
 		const { changes, sent, events, work } = setup({ live: false, child: true });
 		events("run-1", [editStart(join(work, "A.swift")), editEnd]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
-		changes.sync("s1", work, []);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" as const }]);
+		await changes.sync("s1", work, []);
 
 		expect(sent.map((n) => [n.sessionId, n.update.sessionUpdate])).toEqual([
 			["s1", "subagent_update"],
@@ -176,39 +178,39 @@ describe("subagent file changes", () => {
 		});
 		changes.dispose();
 	});
-	it("survives a log that is deleted between reads", () => {
+	it("survives a log that is deleted between reads", async () => {
 		const { changes, sent, events, work, root } = setup();
 		events("run-1", [editStart(join(work, "A.swift"))]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" }]);
 		rmSync(join(root, "run-1"), { recursive: true });
-		expect(() => changes.drain("s1")).not.toThrow();
+		await expect(changes.drain("s1")).resolves.toBeUndefined();
 		expect(sent).toHaveLength(1);
 		changes.dispose();
 	});
 
-	it("does not resend cards when a run disappears and comes back", () => {
+	it("does not resend cards when a run disappears and comes back", async () => {
 		const { changes, sent, events, work } = setup();
 		const run = { id: "run-1", label: "worker", outcome: "running" as const };
 		events("run-1", [editStart(join(work, "A.swift")), editEnd]);
-		changes.sync("s1", work, [run]);
-		changes.sync("s1", work, []);
-		changes.sync("s1", work, [run]);
+		await changes.sync("s1", work, [run]);
+		await changes.sync("s1", work, []);
+		await changes.sync("s1", work, [run]);
 		expect(sent).toHaveLength(2);
 		changes.dispose();
 	});
 
-	it("ignores run ids that could escape the runs folder", () => {
+	it("ignores run ids that could escape the runs folder", async () => {
 		const { changes, sent, work } = setup();
-		changes.sync("s1", work, [{ id: "../x", label: "worker", outcome: "running" }]);
+		await changes.sync("s1", work, [{ id: "../x", label: "worker", outcome: "running" }]);
 		expect(sent).toHaveLength(0);
 		changes.dispose();
 	});
 
-	it("reports a failed run as idle with an error", () => {
+	it("reports a failed run as idle with an error", async () => {
 		const { changes, sent, events, work } = setup({ child: true });
 		events("run-1", [editStart(join(work, "A.swift"))]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" }]);
-		changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "failed" }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "running" }]);
+		await changes.sync("s1", work, [{ id: "run-1", label: "worker", outcome: "failed" }]);
 		expect(sent.at(-1)?.update).toMatchObject({
 			sessionUpdate: "subagent_update",
 			state: { state: "idle", stopReason: "error" },

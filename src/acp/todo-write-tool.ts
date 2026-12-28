@@ -20,12 +20,12 @@ export interface TodoWriteToolDetails {
 
 export interface TodoWriteToolOptions {
 	name?: string;
-	getSessionId(): string | undefined;
-	getConnection(): AcpClient | undefined;
+	getSessionId?(): string | undefined;
+	getConnection?(): AcpClient | undefined;
 }
 
 export function createTodoWriteTool(
-	options: TodoWriteToolOptions,
+	options: TodoWriteToolOptions = {},
 ): ToolDefinition<typeof TodoWriteParams, TodoWriteToolDetails> {
 	return {
 		name: options.name ?? "TodoWrite",
@@ -38,17 +38,6 @@ export function createTodoWriteTool(
 		executionMode: "sequential",
 		async execute(_toolCallId, params) {
 			const entries = planEntriesFromToolInput("TodoWrite", params) ?? [];
-			const sessionId = options.getSessionId();
-			const connection = options.getConnection();
-			if (sessionId && connection && entries.length > 0) {
-				await connection.sessionUpdate({
-					sessionId,
-					update: {
-						sessionUpdate: "plan",
-						entries,
-					},
-				});
-			}
 			return {
 				content: [
 					{
@@ -56,7 +45,7 @@ export function createTodoWriteTool(
 						text:
 							entries.length > 0
 								? `Updated ${entries.length} todo${entries.length === 1 ? "" : "s"}.`
-								: "No valid todos were provided.",
+								: "Cleared all todos.",
 					},
 				],
 				details: { entries },

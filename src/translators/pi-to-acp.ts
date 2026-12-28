@@ -2,9 +2,11 @@ import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { isDiffTool, toolDiffContent } from "../acp/diff-artifacts.js";
 import {
+	isPlanToolName,
 	isTodoResultToolName,
 	planEntriesFromTodoItems,
 	planEntriesFromToolInput,
+	todoItemsFromToolInput,
 	todoItemsFromToolResult,
 	type TodoWriteItem,
 } from "../acp/plan-progress.js";
@@ -22,10 +24,58 @@ export function piEventToAcpUpdates(
 ): acp.SessionNotification[] {
 	const updates = isTodoToolEvent(event)
 		? todoToolUpdates(event)
-		: [piEventToAcpUpdate(event, cwd, mcpToolName)];
+		: isPlanInputToolEvent(event)
+			? planInputToolUpdates(event)
+			: [piEventToAcpUpdate(event, cwd, mcpToolName)];
 	return updates
 		.filter((update): update is SessionUpdate => update !== undefined)
 		.map((update) => ({ sessionId, update }));
+}
+
+function isPlanInputToolEvent(event: AgentSessionEvent): boolean {
+	if (
+		event.type !== "tool_execution_start" &&
+		event.type !== "tool_execution_update" &&
+		event.type !== "tool_execution_end"
+	) {
+		return false;
+	}
+	return isPlanToolName(event.toolName);
+}
+
+function planInputToolUpdates(event: AgentSessionEvent): SessionUpdate[] {
+	if (event.type === "tool_execution_start") {
+		const items = todoItemsFromToolInput(event.toolName, event.args);
+		const entries = planEntriesFromToolInput(event.toolName, event.args);
+		if (!items || !entries) {
+			return [
+				{
+					sessionUpdate: "tool_call",
+					toolCallId: event.toolCallId,
+					title: "TodoWrite",
+					kind: "think",
+					status: "completed",
+					rawInput: event.args,
+				},
+			];
+		}
+		return [
+			todoWriteToolCall(event.toolCallId, items),
+			{ sessionUpdate: "plan", entries },
+		];
+	}
+	if (event.type === "tool_execution_end" && event.isError) {
+		return [
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: event.toolCallId,
+				status: "failed",
+				content: toolResultContent(event.result),
+				rawOutput: event.result,
+			},
+		];
+	}
+	return [];
 }
 
 function isTodoToolEvent(event: AgentSessionEvent): boolean {
@@ -84,8 +134,6 @@ function piEventToAcpUpdate(
 		case "message_update":
 			return messageUpdateToAcp(event);
 		case "tool_execution_start": {
-			const planEntries = planEntriesFromToolInput(event.toolName, event.args);
-			if (planEntries) return { sessionUpdate: "plan", entries: planEntries };
 			return {
 				sessionUpdate: "tool_call",
 				toolCallId: event.toolCallId,

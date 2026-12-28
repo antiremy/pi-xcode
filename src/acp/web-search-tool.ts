@@ -15,6 +15,7 @@ export interface WebSearchToolDetails {
 
 export interface WebSearchToolOptions {
 	name?: string;
+	getDelegate?(): ToolDefinition<any, any, any> | undefined;
 }
 
 export function createWebSearchTool(
@@ -24,12 +25,38 @@ export function createWebSearchTool(
 		name: options.name ?? "WebSearch",
 		label: "Web Search",
 		description:
-			"Claude-compatible alias that records a web search request for clients that expect WebSearch tool calls.",
+			"Claude-compatible alias that forwards web search requests to Pi's native web_search tool.",
 		promptSnippet:
-			"Prefer the native web_search tool for actual web research. WebSearch is available only as a compatibility alias when Claude-style prompts request it.",
+			"Prefer the native web_search tool for web research. WebSearch forwards to web_search for Claude-style prompts.",
 		parameters: WebSearchParams,
 		executionMode: "parallel",
-		async execute(_toolCallId, params) {
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			const delegate = options.getDelegate?.();
+			if (delegate) {
+				const delegated = await delegate.execute(
+					toolCallId,
+					{
+						query: params.query,
+						...(params.allowed_domains
+							? { allowed_domains: params.allowed_domains }
+							: {}),
+						...(params.blocked_domains
+							? { blocked_domains: params.blocked_domains }
+							: {}),
+					},
+					signal,
+					onUpdate,
+					ctx,
+				);
+				return {
+					content: delegated.content,
+					details: {
+						query: params.query,
+						allowedDomains: params.allowed_domains,
+						blockedDomains: params.blocked_domains,
+					},
+				};
+			}
 			return {
 				content: [
 					{

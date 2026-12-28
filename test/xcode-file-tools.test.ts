@@ -9,7 +9,7 @@ const logger = { enabled: false, log() {}, error() {} };
 
 function setup(connection: Partial<AcpClient> | undefined) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-xcode-fs-"));
-	const [edit, write] = createXcodeFileTools({
+	const [edit, write, read] = createXcodeFileTools({
 		cwd: dir,
 		getSessionId: () => "s1",
 		getConnection: () => connection as AcpClient | undefined,
@@ -17,7 +17,7 @@ function setup(connection: Partial<AcpClient> | undefined) {
 	});
 	const run = (tool: typeof edit, params: unknown) =>
 		tool!.execute("call-1", params as never, undefined, undefined, {} as never);
-	return { dir, edit: edit!, write: write!, run };
+	return { dir, edit: edit!, write: write!, read: read!, run };
 }
 
 describe("Xcode file tools", () => {
@@ -59,5 +59,47 @@ describe("Xcode file tools", () => {
 		});
 		await run(write, { path: "Out.swift", content: "y" });
 		expect(readFileSync(join(dir, "Out.swift"), "utf8")).toBe("y");
+	});
+
+	it("reads unsaved editor text through Xcode, even before a new buffer exists on disk", async () => {
+		const { read, run } = setup({
+			readTextFile: async ({ path }) => {
+				if (path.endsWith("BufferOnly.swift")) {
+					return { content: "struct BufferOnly {}\n" };
+				}
+				throw new Error("not open");
+			},
+		});
+		const result = await run(read, { path: "BufferOnly.swift" });
+		expect(result.content).toEqual([
+			{ type: "text", text: "struct BufferOnly {}\n" },
+		]);
+	});
+
+	it("falls back to disk when Xcode refuses a read or when reading an image", async () => {
+		let xcodeReads = 0;
+		const { dir, read, run } = setup({
+			readTextFile: async () => {
+				xcodeReads += 1;
+				throw new Error("outside workspace");
+			},
+		});
+		writeFileSync(join(dir, "DiskOnly.swift"), "let disk = true\n");
+		const textResult = await run(read, { path: "DiskOnly.swift" });
+		expect(textResult.content).toEqual([
+			{ type: "text", text: "let disk = true\n" },
+		]);
+		expect(xcodeReads).toBe(1);
+
+		const pngBytes = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+			"base64",
+		);
+		writeFileSync(join(dir, "icon.png"), pngBytes);
+		const imgResult = await run(read, { path: "icon.png" });
+		expect(imgResult.content.some((c: { type: string }) => c.type === "image")).toBe(
+			true,
+		);
+		expect(xcodeReads).toBe(1);
 	});
 });

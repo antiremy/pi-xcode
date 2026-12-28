@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import { Readable, Writable } from "node:stream";
 import { createDebugLogger, defaultDebugLogPath } from "./util/debug.js";
+import { formatDoctorReport, runDoctor } from "./doctor.js";
 import { readPackageVersion } from "./util/version.js";
 import { XcodeAgent } from "./xcode-agent.js";
 import { wrapAcpClient } from "./acp/client.js";
@@ -63,6 +64,10 @@ function parseCliArgs(argv: string[]): PiXcodeOptions {
 			if (inlineValue !== undefined)
 				throw new Error("--xcode-file-writes does not accept a value");
 			options.xcodeFileWrites = true;
+		} else if (flag === "--doctor") {
+			if (inlineValue !== undefined)
+				throw new Error("--doctor does not accept a value");
+			options.doctor = true;
 		} else if (flag === "--version" || flag === "-v") {
 			printVersionAndExit();
 		} else if (flag === "--help" || flag === "-h") {
@@ -155,7 +160,7 @@ function parseThinking(value: string): ThinkingLevel {
 
 function printHelpAndExit(): never {
 	process.stderr.write(
-		`pi-xcode\n\nACP adapter for using Pi as an Xcode Intelligence agent.\n\nOptions:\n  --debug                         Enable debug logging\n  --debug-log <path>              Debug log path (default: ${defaultDebugLogPath()})\n  --provider <provider>           Optional Pi provider override\n  --model <model>                 Optional Pi model override\n  --thinking <level>              Optional thinking override: off|minimal|low|medium|high|xhigh|max\n  --tools <list>                  Optional comma-separated Pi tool allowlist\n  --exclude-tools <list>          Optional comma-separated Pi tool denylist\n  --no-xcode-mcp                  Do not connect Xcode-provided MCP servers\n  --xcode-mcp-tools <list>        Optional comma-separated Xcode MCP tool allowlist\n  --exclude-xcode-mcp-tools <list> Optional comma-separated Xcode MCP tool denylist\n  --no-xcode-skills               Do not load Apple's skills from Xcode\n  --no-subagent-hold              End the Xcode turn without waiting for background subagents\n  --xcode-file-writes             Send edit/write file changes through Xcode (experimental)\n  --version, -v                   Print pi-xcode version\n`,
+		`pi-xcode\n\nACP adapter for using Pi as an Xcode Intelligence agent.\n\nOptions:\n  --debug                         Enable debug logging\n  --debug-log <path>              Debug log path (default: ${defaultDebugLogPath()})\n  --provider <provider>           Optional Pi provider override\n  --model <model>                 Optional Pi model override\n  --thinking <level>              Optional thinking override: off|minimal|low|medium|high|xhigh|max\n  --tools <list>                  Optional comma-separated Pi tool allowlist\n  --exclude-tools <list>          Optional comma-separated Pi tool denylist\n  --no-xcode-mcp                  Do not connect Xcode-provided MCP servers\n  --xcode-mcp-tools <list>        Optional comma-separated Xcode MCP tool allowlist\n  --exclude-xcode-mcp-tools <list> Optional comma-separated Xcode MCP tool denylist\n  --no-xcode-skills               Do not load Apple's skills from Xcode\n  --no-subagent-hold              End the Xcode turn without waiting for background subagents\n  --xcode-file-writes             Send read/edit/write file operations through Xcode (experimental)\n  --doctor                        Check Node, Xcode 27+, mcpbridge, launcher, and Pi model setup\n  --version, -v                   Print pi-xcode version\n`,
 	);
 	process.exit(0);
 }
@@ -168,6 +173,11 @@ function printVersionAndExit(): never {
 async function main(): Promise<void> {
 	const rawArgv = process.argv.slice(2);
 	const options = parseCliArgs(rawArgv);
+	if (options.doctor) {
+		const report = await runDoctor();
+		process.stdout.write(`${formatDoctorReport(report)}\n`);
+		process.exit(report.ok ? 0 : 1);
+	}
 	const logger = createDebugLogger(
 		Boolean(options.debug),
 		options.debugLogPath,
@@ -218,11 +228,22 @@ async function main(): Promise<void> {
 		.connect(stream);
 	xcodeAgent.attachConnection(wrapAcpClient(connection.client));
 
-	const shutdown = async () => {
-		logger.log("Shutting down pi-xcode");
-		await xcodeAgent.dispose();
+	let shutdownPromise: Promise<void> | undefined;
+	const shutdown = (): Promise<void> => {
+		shutdownPromise ??= (async () => {
+			logger.log("Shutting down pi-xcode");
+			await xcodeAgent.dispose();
+			await logger.flush?.();
+		})();
+		return shutdownPromise;
 	};
 
+	process.stdin.once("end", () => {
+		void shutdown();
+	});
+	process.stdin.once("close", () => {
+		void shutdown();
+	});
 	process.once("SIGINT", () => {
 		void shutdown().finally(() => process.exit(130));
 	});
@@ -231,8 +252,9 @@ async function main(): Promise<void> {
 	});
 }
 
-main().catch((error: unknown) => {
+main().catch(async (error: unknown) => {
 	const logger = createDebugLogger(true);
 	logger.error("Fatal pi-xcode error", error);
+	await logger.flush?.();
 	process.exit(1);
 });

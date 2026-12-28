@@ -48,6 +48,7 @@ export class XcodeAgent {
 	private readonly sessionModes = new Map<string, SessionModeId>();
 	private readonly sessionSubscriptions = new Map<string, () => void>();
 	private readonly toolsBeforePlanMode = new Map<string, string[]>();
+	private readonly exitPlanHandled = new Set<string>();
 	private readonly subagentProgress = new SubagentProgressTracker();
 	private readonly livePrompts = new Map<string, number>();
 	private clientSupportsSubagents = false;
@@ -77,8 +78,14 @@ export class XcodeAgent {
 			getConnection: () => this.connection,
 			clientCanEditFiles: () => this.clientCanEditFiles,
 			onEnterPlanMode: (sessionId) => this.activatePlanMode(sessionId),
-			onExitPlanApproved: (sessionId) => this.activateDefaultMode(sessionId),
-			onExitPlanRejected: (sessionId) => this.activatePlanMode(sessionId),
+			onExitPlanApproved: (sessionId) => {
+				this.exitPlanHandled.add(sessionId);
+				this.activateDefaultMode(sessionId);
+			},
+			onExitPlanRejected: (sessionId) => {
+				this.exitPlanHandled.add(sessionId);
+				this.activatePlanMode(sessionId);
+			},
 			onNotify: (sessionId, message, type) => {
 				void this.sendUpdate(
 					createVisiblePiErrorUpdate(
@@ -128,7 +135,7 @@ export class XcodeAgent {
 					]
 				: [],
 		);
-		this.subagentFiles.sync(sessionId, managed.cwd, refs);
+		void this.subagentFiles.sync(sessionId, managed.cwd, refs);
 	}
 
 	attachConnection(connection: AcpClient): void {
@@ -152,6 +159,7 @@ export class XcodeAgent {
 				sessionCapabilities: {
 					close: {},
 					resume: {},
+					additionalDirectories: {},
 				},
 			},
 			agentInfo: {
@@ -188,13 +196,12 @@ export class XcodeAgent {
 			additionalDirectories: params.additionalDirectories,
 		});
 
-		if (params.mcpServers && params.mcpServers.length > 0) {
-			this.logger.log("Ignoring Xcode-provided MCP servers for v1", {
-				mcpServers: summarizeMcpServers(params.mcpServers),
-			});
-		}
-
-		const managed = await this.openSession(params.cwd, params.mcpServers);
+		const managed = await this.openSession(
+			params.cwd,
+			params.mcpServers,
+			undefined,
+			params.additionalDirectories,
+		);
 		return { sessionId: managed.acpSessionId, ...this.sessionState(managed) };
 	}
 
@@ -227,6 +234,7 @@ export class XcodeAgent {
 		sessionId: string;
 		cwd: string;
 		mcpServers?: acp.McpServer[];
+		additionalDirectories?: string[];
 	}): Promise<ManagedPiSession> {
 		const existing = this.piSessions.findSession(params.sessionId);
 		if (existing) return existing;
@@ -236,6 +244,7 @@ export class XcodeAgent {
 			params.cwd,
 			params.mcpServers,
 			params.sessionId,
+			params.additionalDirectories,
 		);
 		this.reopening.set(params.sessionId, opening);
 		try {
@@ -251,6 +260,7 @@ export class XcodeAgent {
 		cwd: string,
 		mcpServers: acp.McpServer[] | undefined,
 		existingSessionId?: string,
+		additionalDirectories?: readonly string[],
 	): Promise<ManagedPiSession> {
 		let managed: ManagedPiSession;
 		try {
@@ -258,6 +268,7 @@ export class XcodeAgent {
 				cwd,
 				mcpServers,
 				existingSessionId,
+				additionalDirectories,
 			);
 		} catch (error) {
 			if (error instanceof acp.RequestError) throw error;
@@ -312,9 +323,9 @@ export class XcodeAgent {
 	): Promise<acp.SetSessionModeResponse> {
 		const modeId = normalizeSessionMode(params.modeId);
 		if (modeId === "plan") {
-			this.activatePlanMode(params.sessionId);
+			this.activatePlanMode(params.sessionId, false);
 		} else {
-			this.activateDefaultMode(params.sessionId);
+			this.activateDefaultMode(params.sessionId, false);
 		}
 		this.logger.log("session/set_mode", {
 			sessionId: params.sessionId,
@@ -420,12 +431,13 @@ export class XcodeAgent {
 		let mode = this.sessionModes.get(params.sessionId) ?? "default";
 		if (planRequest.isPlanRequest) {
 			mode = "plan";
-			this.activatePlanMode(params.sessionId);
+			this.activatePlanMode(params.sessionId, false);
 			await this.sendCurrentModeUpdate(params.sessionId, mode);
 		} else if (mode === "plan") {
 			this.enterPlanMode(managed);
 		}
 		this.cancelledPrompts.delete(params.sessionId);
+		this.exitPlanHandled.delete(params.sessionId);
 		const runningAbort = this.runningAborts.get(params.sessionId);
 		if (runningAbort) await runningAbort;
 
@@ -439,7 +451,7 @@ export class XcodeAgent {
 			)) {
 				void this.sendUpdate(notification);
 			}
-			this.subagentFiles.drain(params.sessionId);
+			await this.subagentFiles.drain(params.sessionId);
 			this.warnAboutFailedMcpServers(managed);
 			this.sendFirstTitle(
 				managed,
@@ -469,6 +481,8 @@ export class XcodeAgent {
 			}
 			let lastMessage = managed.session.state.messages.at(-1);
 			let piStopReason = getPiStopReason(managed);
+			const currentMode = this.sessionModes.get(params.sessionId) ?? "default";
+			const exitPlanHandled = this.exitPlanHandled.delete(params.sessionId);
 			if (lastMessage?.role === "assistant" && piStopReason === "error") {
 				await this.sendUpdate(
 					createVisiblePiErrorUpdate(
@@ -480,7 +494,11 @@ export class XcodeAgent {
 						),
 					),
 				);
-			} else if (mode === "plan" && lastMessage?.role === "assistant") {
+			} else if (
+				currentMode === "plan" &&
+				!exitPlanHandled &&
+				lastMessage?.role === "assistant"
+			) {
 				await this.offerPlanForImplementation(
 					params.sessionId,
 					managed,
@@ -523,18 +541,19 @@ export class XcodeAgent {
 			return { stopReason: "end_turn" };
 		} finally {
 			this.cancelledPrompts.delete(params.sessionId);
-			this.endLivePrompt(params.sessionId);
+			this.exitPlanHandled.delete(params.sessionId);
+			await this.endLivePrompt(params.sessionId);
 			this.dropHoldResolvers(params.sessionId, holdResolvers);
 		}
 	}
 
-	private endLivePrompt(sessionId: string): void {
+	private async endLivePrompt(sessionId: string): Promise<void> {
 		const count = (this.livePrompts.get(sessionId) ?? 1) - 1;
 		if (count > 0) {
 			this.livePrompts.set(sessionId, count);
 			return;
 		}
-		this.subagentFiles.drain(sessionId);
+		await this.subagentFiles.drain(sessionId);
 		this.livePrompts.delete(sessionId);
 		for (const notification of this.subagentProgress.pause(sessionId)) {
 			void this.sendUpdate(notification);
@@ -706,6 +725,7 @@ export class XcodeAgent {
 		this.unsubscribeSession(params.sessionId);
 		this.sessionModes.delete(params.sessionId);
 		this.toolsBeforePlanMode.delete(params.sessionId);
+		this.exitPlanHandled.delete(params.sessionId);
 		await this.piSessions.closeSession(params.sessionId);
 		return {};
 	}
@@ -714,6 +734,7 @@ export class XcodeAgent {
 		for (const sessionId of [...this.sessionSubscriptions.keys()]) {
 			this.unsubscribeSession(sessionId);
 		}
+		this.subagentFiles.dispose();
 		await this.piSessions.dispose();
 	}
 
@@ -833,8 +854,7 @@ export class XcodeAgent {
 		sessionId: string,
 		modeId: SessionModeId,
 	): Promise<void> {
-		if (!this.connection) return;
-		await this.connection.sessionUpdate({
+		await this.sendUpdate({
 			sessionId,
 			update: {
 				sessionUpdate: "current_mode_update",
@@ -843,17 +863,24 @@ export class XcodeAgent {
 		});
 	}
 
-	private activatePlanMode(sessionId: string): void {
+	private activatePlanMode(sessionId: string, notify = true): void {
 		const managed = this.piSessions.getSession(sessionId);
+		const changed = this.sessionModes.get(sessionId) !== "plan";
 		this.sessionModes.set(sessionId, "plan");
 		this.enterPlanMode(managed);
+		if (notify && changed) {
+			void this.sendCurrentModeUpdate(sessionId, "plan");
+		}
 	}
 
-	private activateDefaultMode(sessionId: string): void {
+	private activateDefaultMode(sessionId: string, notify = true): void {
 		const managed = this.piSessions.getSession(sessionId);
+		const changed = this.sessionModes.get(sessionId) !== "default";
 		this.sessionModes.set(sessionId, "default");
 		this.exitPlanMode(managed);
-		void this.sendCurrentModeUpdate(sessionId, "default");
+		if (notify && changed) {
+			void this.sendCurrentModeUpdate(sessionId, "default");
+		}
 	}
 
 	private enterPlanMode(managed: ManagedPiSession): void {
@@ -864,7 +891,12 @@ export class XcodeAgent {
 			);
 		}
 		managed.session.setActiveToolsByName(
-			getPlanModeToolNames(managed.session.getActiveToolNames()),
+			getPlanModeToolNames(managed.session.getActiveToolNames(), {
+				isReadOnly: (name) =>
+					managed.mcpManager?.isReadOnlyTool(name) ?? false,
+				isMutating: (name) =>
+					managed.mcpManager?.isMutatingTool(name) ?? false,
+			}),
 		);
 	}
 
@@ -1053,7 +1085,80 @@ function createImplementationPrompt(planMarkdown: string): string {
 ${planMarkdown}`;
 }
 
-function getPlanModeToolNames(activeToolNames: string[]): string[] {
+export interface PlanModeToolHints {
+	isReadOnly?(toolName: string): boolean;
+	isMutating?(toolName: string): boolean;
+}
+
+const PLAN_DENIED_WORDS = new Set([
+	"write",
+	"edit",
+	"delete",
+	"remove",
+	"rm",
+	"mv",
+	"move",
+	"rename",
+	"create",
+	"mkdir",
+	"makedir",
+	"update",
+	"patch",
+	"apply",
+	"run",
+	"build",
+	"test",
+	"tests",
+	"execute",
+	"terminal",
+	"bash",
+	"shell",
+	"git",
+	"install",
+	"deploy",
+	"render",
+]);
+
+const PLAN_ALLOWED_WORDS = new Set([
+	"read",
+	"grep",
+	"search",
+	"find",
+	"glob",
+	"list",
+	"ls",
+	"lookup",
+	"diagnostic",
+	"diagnostics",
+	"issue",
+	"issues",
+	"outline",
+	"symbol",
+	"symbols",
+	"hover",
+	"definition",
+	"definitions",
+	"reference",
+	"references",
+	"document",
+	"documentation",
+	"docs",
+	"context",
+]);
+
+function splitToolWords(toolName: string): string[] {
+	return toolName
+		.replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+		.replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+		.toLowerCase()
+		.split(/[^a-z0-9]+/u)
+		.filter(Boolean);
+}
+
+export function getPlanModeToolNames(
+	activeToolNames: string[],
+	hints?: PlanModeToolHints,
+): string[] {
 	const allowedExact = new Set([
 		"read",
 		"grep",
@@ -1087,17 +1192,13 @@ function getPlanModeToolNames(activeToolNames: string[]): string[] {
 	]);
 	return activeToolNames.filter((toolName) => {
 		if (allowedExact.has(toolName)) return true;
-		const normalized = toolName.toLowerCase();
-		if (
-			/(write|edit|delete|remove|create|update|patch|apply|run|build|test|execute|terminal|bash|shell|git|install|deploy)/u.test(
-				normalized,
-			)
-		) {
+		if (hints?.isMutating?.(toolName)) return false;
+		if (hints?.isReadOnly?.(toolName)) return true;
+		const words = splitToolWords(toolName);
+		if (words.some((word) => PLAN_DENIED_WORDS.has(word))) {
 			return false;
 		}
-		return /(read|search|find|list|lookup|diagnostic|outline|symbol|hover|definition|reference|document|context)/u.test(
-			normalized,
-		);
+		return words.some((word) => PLAN_ALLOWED_WORDS.has(word));
 	});
 }
 

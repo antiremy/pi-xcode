@@ -346,6 +346,7 @@ XcodeWrite,UpdateTargetBuildSetting,DeviceInteractionStartSession
 --no-xcode-skills
 --no-subagent-hold
 --xcode-file-writes
+--doctor
 ```
 
 `--flag=value` is supported for value flags, but separate Xcode rows are easier to inspect and less error-prone.
@@ -371,11 +372,11 @@ Xcode's review pane compares a copy of each file from before an edit with one fr
 
 ## Editing through Xcode (experimental)
 
-Pass `--xcode-file-writes` to send Pi's `edit` and `write` changes through Xcode's ACP file methods (`fs/read_text_file`, `fs/write_text_file`) instead of writing to disk directly.
+Pass `--xcode-file-writes` to send Pi's `read`, `edit`, and `write` operations through Xcode's ACP file methods (`fs/read_text_file`, `fs/write_text_file`) instead of hitting disk directly.
 
-- Edits start from the text Xcode has open, including unsaved changes.
+- Reads and edits see the text Xcode has open, including unsaved changes.
+- Image reads and files outside the Xcode workspace automatically fall back to disk.
 - If Xcode refuses a write, for example a path outside the workspace, Pi writes to disk instead and logs it.
-- Pi's `read` tool still reads from disk.
 
 ## Debug logs
 
@@ -409,6 +410,8 @@ The debug log includes:
 - MCP tool call duration and error summaries
 
 ## Troubleshooting
+
+Run `pi-xcode --doctor` in a terminal (or `/xcode-doctor` inside Pi) to check your Node.js version, Xcode 27+ and `mcpbridge` installation, Pi launcher target, and authenticated Pi models.
 
 ### No fresh debug log entries
 
