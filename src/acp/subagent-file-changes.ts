@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
 	closeSync,
 	existsSync,
@@ -9,10 +9,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
 import type * as acp from "@agentclientprotocol/sdk";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { piEventToAcpUpdates } from "../translators/pi-to-acp.js";
+import { ensureAbsolutePath } from "../util/paths.js";
 import { isDiffTool } from "./diff-artifacts.js";
+
+const execFileAsync = promisify(execFile);
 
 const RUNS_DIR_NAME = "async-subagent-runs";
 const EVENTS_FILE = "events.jsonl";
@@ -55,10 +59,11 @@ export class SubagentFileChanges {
 	private timer: NodeJS.Timeout | undefined;
 	private readonly committed = new Map<string, string | null>();
 	private gitBudget = MAX_GIT_LOOKUPS_PER_DRAIN;
+	private drainChain: Promise<void> = Promise.resolve();
 
 	constructor(private readonly options: SubagentFileChangesOptions) {}
 
-	sync(sessionId: string, cwd: string, runs: SubagentRunRef[]): void {
+	sync(sessionId: string, cwd: string, runs: SubagentRunRef[]): Promise<void> {
 		const followers = this.sessions.get(sessionId) ?? new Map();
 		this.sessions.set(sessionId, followers);
 		const seen = new Set<string>();
@@ -76,11 +81,18 @@ export class SubagentFileChanges {
 		for (const [runId, follower] of followers) {
 			if (!seen.has(runId)) follower.done = true;
 		}
-		this.drain(sessionId);
+		const pending = this.drain(sessionId);
 		this.updateTimer();
+		return pending;
 	}
 
-	drain(sessionId: string): void {
+	drain(sessionId: string): Promise<void> {
+		const run = () => this.runDrain(sessionId);
+		this.drainChain = this.drainChain.then(run, run);
+		return this.drainChain;
+	}
+
+	private async runDrain(sessionId: string): Promise<void> {
 		const followers = this.sessions.get(sessionId);
 		if (!followers) return;
 		const childSessions = this.options.useChildSessions();
@@ -90,7 +102,7 @@ export class SubagentFileChanges {
 			for (const follower of followers.values()) {
 				if (follower.closed) continue;
 				try {
-					this.drainFollower(sessionId, follower, childSessions);
+					await this.drainFollower(sessionId, follower, childSessions);
 				} catch {
 					follower.path = undefined;
 					continue;
@@ -115,11 +127,11 @@ export class SubagentFileChanges {
 		this.updateTimer();
 	}
 
-	private drainFollower(
+	private async drainFollower(
 		sessionId: string,
 		follower: Follower,
 		childSessions: boolean,
-	): void {
+	): Promise<void> {
 		follower.path ??= this.findEventsFile(follower.runId);
 		if (!follower.path) return;
 		for (const line of readNewLines(follower)) {
@@ -130,7 +142,7 @@ export class SubagentFileChanges {
 				continue;
 			}
 			if (!isFileChangeEvent(event)) continue;
-			this.addCommittedText(event);
+			await this.addCommittedText(follower, event);
 			if (childSessions && !follower.announced) {
 				this.announce(sessionId, follower, "running");
 			}
@@ -167,20 +179,26 @@ export class SubagentFileChanges {
 		this.options.send({ sessionId, update });
 	}
 
-	private addCommittedText(event: Record<string, unknown>): void {
+	private async addCommittedText(
+		follower: Follower,
+		event: Record<string, unknown>,
+	): Promise<void> {
 		if (event.toolName !== "write" || event.type !== "tool_execution_start") {
 			return;
 		}
-		const path = asRecord(event.args).path;
-		if (typeof path !== "string") return;
-		event.committedText = this.lookupCommitted(path);
+		const rawPath = asRecord(event.args).path;
+		if (typeof rawPath !== "string") return;
+		const resolvedPath = ensureAbsolutePath(rawPath, follower.cwd);
+		event.committedText = await this.lookupCommitted(resolvedPath);
 	}
 
-	private lookupCommitted(path: string): string | null | undefined {
+	private async lookupCommitted(
+		path: string,
+	): Promise<string | null | undefined> {
 		if (this.committed.has(path)) return this.committed.get(path);
 		if (this.gitBudget <= 0) return undefined;
 		this.gitBudget -= 1;
-		const text = committedText(path);
+		const text = await committedText(path);
 		this.committed.set(path, text);
 		return text;
 	}
@@ -208,7 +226,7 @@ export class SubagentFileChanges {
 		if (open && !this.timer) {
 			this.timer = setInterval(() => {
 				for (const sessionId of [...this.sessions.keys()]) {
-					this.drain(sessionId);
+					void this.drain(sessionId);
 				}
 			}, this.options.pollMs ?? DEFAULT_POLL_MS);
 			this.timer.unref();
@@ -350,18 +368,18 @@ function withOldText(
 	return { ...content, oldText };
 }
 
-export function committedText(path: string): string | null {
+export async function committedText(path: string): Promise<string | null> {
 	try {
-		return execFileSync(
+		const { stdout } = await execFileAsync(
 			"git",
 			["-C", dirname(path), "show", `HEAD:./${basename(path)}`],
 			{
 				encoding: "utf8",
 				timeout: 2000,
 				maxBuffer: 4_000_000,
-				stdio: ["ignore", "pipe", "ignore"],
 			},
 		);
+		return stdout;
 	} catch {
 		return null;
 	}

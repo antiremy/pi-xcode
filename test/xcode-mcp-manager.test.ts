@@ -5,10 +5,16 @@ import {
 	XcodeMcpManager,
 } from "../src/mcp/xcode-mcp-manager.js";
 
-const fake = vi.hoisted(() => ({ attempts: 0, failures: 0 }));
+const fake = vi.hoisted(() => ({
+	attempts: 0,
+	failures: 0,
+	delays: {} as Record<string, number>,
+}));
 
 vi.mock("../src/mcp/xcode-mcp-client.js", () => ({
 	connectXcodeMcpServer: async (server: { name: string }) => {
+		const delay = fake.delays[server.name];
+		if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
 		fake.attempts++;
 		if (fake.attempts <= fake.failures) throw new Error("Request timed out");
 		return {
@@ -23,6 +29,7 @@ vi.mock("../src/mcp/xcode-mcp-client.js", () => ({
 beforeEach(() => {
 	fake.attempts = 0;
 	fake.failures = 0;
+	fake.delays = {};
 });
 
 const logger = { log: () => {}, error: () => {} } as never;
@@ -43,7 +50,8 @@ describe("withPiMcpXcodeExcluded", () => {
 });
 
 describe("XcodeMcpManager tool names", () => {
-	it("keeps the first server's tool when two servers share a name", async () => {
+	it("keeps the first server's tool when two servers share a name, even when the second connects faster", async () => {
+		fake.delays = { "xcode-tools": 25, other: 1 };
 		const manager = await XcodeMcpManager.connect(
 			[
 				{ name: "xcode-tools", command: "a", args: [], env: [] },

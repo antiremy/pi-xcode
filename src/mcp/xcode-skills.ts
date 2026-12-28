@@ -14,6 +14,11 @@ const PLUGIN_PATH_ARGS = [
 	"--plugin-format",
 	"claude",
 ];
+const skillsPathCache = new Map<string, string[]>();
+
+export function clearXcodeSkillsCache(): void {
+	skillsPathCache.clear();
+}
 
 export async function findXcodeSkillPaths(
 	mcpServers: acp.McpServer[] | undefined,
@@ -26,6 +31,17 @@ export async function findXcodeSkillPaths(
 	}
 	const bridge = findBridge(mcpServers);
 	if (!bridge) return [];
+	const cacheKey = JSON.stringify([
+		bridge.command,
+		bridge.args,
+		bridge.env.DEVELOPER_DIR ?? "",
+		bridge.env.MCP_XCODE_PID ?? "",
+	]);
+	const cached = skillsPathCache.get(cacheKey);
+	if (cached) {
+		logger.log("Using cached Xcode skills", { paths: cached });
+		return cached;
+	}
 	try {
 		const { stdout, stderr } = await run(
 			bridge.command,
@@ -38,7 +54,9 @@ export async function findXcodeSkillPaths(
 			path,
 			stderr: stderr.trim() || undefined,
 		});
-		return found ? [path] : [];
+		const resolved = found ? [path] : [];
+		skillsPathCache.set(cacheKey, resolved);
+		return resolved;
 	} catch (error) {
 		logger.error("Failed to get Xcode skills", error);
 		return [];

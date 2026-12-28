@@ -27,46 +27,69 @@ export function todoItemsFromToolResult(
 	});
 }
 
-export function planEntriesFromTodoItems(
-	items: TodoWriteItem[],
-): acp.PlanEntry[] {
-	return items.map((item) => ({
-		content: item.content,
-		priority: "medium",
-		status: item.status,
-	}));
-}
-
 export function planEntriesFromToolInput(
 	toolName: string,
 	input: unknown,
 ): acp.PlanEntry[] | undefined {
+	const items = todoItemsFromToolInput(toolName, input);
+	return items ? planEntriesFromTodoItems(items, input) : undefined;
+}
+
+export function todoItemsFromToolInput(
+	toolName: string,
+	input: unknown,
+): TodoWriteItem[] | undefined {
 	if (!isPlanToolName(toolName)) return undefined;
-	const record = asRecord(input);
-	const todos = Array.isArray(record.todos)
-		? record.todos
-		: Array.isArray(record.tasks)
-			? record.tasks
-			: undefined;
+	const todos = extractTodoArray(input);
 	if (!todos) return undefined;
-	const entries = todos.flatMap((todo): acp.PlanEntry[] => {
+	return todos.flatMap((todo): TodoWriteItem[] => {
 		const todoRecord = asRecord(todo);
+		if (todoRecord.status === "deleted") return [];
 		const content = extractContent(todoRecord);
 		if (!content) return [];
 		return [
 			{
 				content,
-				priority: normalizePriority(todoRecord.priority),
 				status: normalizeStatus(todoRecord.status),
+				activeForm: firstText(todoRecord, ["activeForm"]) ?? content,
 			},
 		];
 	});
-	return entries.length ? entries : undefined;
 }
 
-function isPlanToolName(toolName: string): boolean {
+export function planEntriesFromTodoItems(
+	items: TodoWriteItem[],
+	rawInput?: unknown,
+): acp.PlanEntry[] {
+	const rawTodos = rawInput ? extractTodoArray(rawInput) : undefined;
+	let activeIndex = 0;
+	const priorities: acp.PlanEntryPriority[] = [];
+	if (rawTodos) {
+		for (const raw of rawTodos) {
+			const record = asRecord(raw);
+			if (record.status === "deleted" || !extractContent(record)) continue;
+			priorities.push(normalizePriority(record.priority));
+		}
+	}
+	return items.map((item) => ({
+		content: item.content,
+		priority: priorities[activeIndex++] ?? "medium",
+		status: item.status,
+	}));
+}
+
+function extractTodoArray(input: unknown): unknown[] | undefined {
+	const record = asRecord(input);
+	if (Array.isArray(record.todos)) return record.todos;
+	if (Array.isArray(record.tasks)) return record.tasks;
+	return undefined;
+}
+
+export function isPlanToolName(toolName: string): boolean {
 	if (isTodoResultToolName(toolName)) return false;
-	return /^(todo(write)?|task(create|update)?|plan(update)?)$/iu.test(toolName);
+	return /^(todo(_?write)?|task(create|update)?|plan(update)?)$/iu.test(
+		toolName,
+	);
 }
 
 export function isTodoResultToolName(toolName: string): boolean {

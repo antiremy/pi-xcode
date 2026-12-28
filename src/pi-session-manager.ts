@@ -68,13 +68,19 @@ export class PiSessionManager {
 		cwdInput: string,
 		mcpServers?: acp.McpServer[],
 		existingSessionId?: string,
+		additionalDirectories?: readonly string[],
 	): Promise<ManagedPiSession> {
 		const cwd = ensureAbsolutePath(cwdInput);
+		const extraDirs = normalizeAdditionalDirectories(
+			cwd,
+			additionalDirectories,
+		);
 		const sessionManager = existingSessionId
 			? this.openExistingSession(cwd, existingSessionId)
 			: SessionManager.create(cwd);
 		const settingsManager = SettingsManager.create(cwd);
 		let acpSessionId: string | undefined;
+		let activeSession: AgentSession | undefined;
 		const getSessionId = () => acpSessionId;
 		const connectingMcp = XcodeMcpManager.connect(
 			mcpServers,
@@ -89,6 +95,7 @@ export class PiSessionManager {
 				settingsManager,
 				mcpServers,
 				getSessionId,
+				extraDirs,
 			);
 		} catch (error) {
 			await (await connectingMcp)?.dispose();
@@ -185,8 +192,14 @@ export class PiSessionManager {
 					getSessionId,
 					getConnection: this.hooks.getConnection,
 				}),
-				createWebSearchTool({ name: "WebSearch" }),
-				createWebSearchTool({ name: "web_search_alias" }),
+				createWebSearchTool({
+					name: "WebSearch",
+					getDelegate: () => activeSession?.getToolDefinition("web_search"),
+				}),
+				createWebSearchTool({
+					name: "web_search_alias",
+					getDelegate: () => activeSession?.getToolDefinition("web_search"),
+				}),
 			);
 		}
 		if (this.options.xcodeFileWrites && this.hooks?.clientCanEditFiles?.()) {
@@ -198,7 +211,7 @@ export class PiSessionManager {
 					logger: this.logger,
 				}),
 			);
-			this.logger.log("Routing edit/write through Xcode fs methods");
+			this.logger.log("Routing read/edit/write through Xcode fs methods");
 		}
 		const mcpCustomTools = mcpManager?.getCustomTools();
 		if (mcpCustomTools && mcpCustomTools.length > 0) {
@@ -212,6 +225,7 @@ export class PiSessionManager {
 
 		const { session, modelFallbackMessage } =
 			await createAgentSessionFromServices(createOptions);
+		activeSession = session;
 		if (modelFallbackMessage)
 			this.logger.log("Pi model fallback", { message: modelFallbackMessage });
 
@@ -227,6 +241,19 @@ export class PiSessionManager {
 					this.hooks?.onWidget?.(session.sessionId, key, content),
 			},
 		});
+		if (!session.getToolDefinition("web_search")) {
+			const requestedExplicitly = new Set(this.options.tools ?? []);
+			const filtered = session
+				.getActiveToolNames()
+				.filter(
+					(name) =>
+						(name !== "WebSearch" && name !== "web_search_alias") ||
+						requestedExplicitly.has(name),
+				);
+			if (filtered.length !== session.getActiveToolNames().length) {
+				session.setActiveToolsByName(filtered);
+			}
+		}
 		this.logger.log("Bound Pi extensions", {
 			acpSessionId: session.sessionId,
 			mode: "rpc",
@@ -261,7 +288,11 @@ export class PiSessionManager {
 		settingsManager: SettingsManager,
 		mcpServers: acp.McpServer[] | undefined,
 		getSessionId: () => string | undefined,
+		additionalDirectories: readonly string[] = [],
 	): Promise<AgentSessionServices> {
+		const extraDirsPrompt = formatAdditionalDirectoriesPrompt(
+			additionalDirectories,
+		);
 		return createAgentSessionServices({
 			cwd,
 			settingsManager,
@@ -271,16 +302,19 @@ export class PiSessionManager {
 					this.options,
 					this.logger,
 				),
-				extensionFactories: [
-					createEditBaselineExtension({
-						cwd,
-						getSessionId,
-						getConnection: () => this.hooks?.getConnection(),
-						clientCanEditFiles: () =>
-							this.hooks?.clientCanEditFiles?.() ?? false,
-						logger: this.logger,
-					}),
-				],
+				...(extraDirsPrompt ? { appendSystemPrompt: [extraDirsPrompt] } : {}),
+				extensionFactories: this.options.xcodeFileWrites
+					? []
+					: [
+							createEditBaselineExtension({
+								cwd,
+								getSessionId,
+								getConnection: () => this.hooks?.getConnection(),
+								clientCanEditFiles: () =>
+									this.hooks?.clientCanEditFiles?.() ?? false,
+								logger: this.logger,
+							}),
+						],
 			},
 		});
 	}
@@ -377,6 +411,32 @@ export class PiSessionManager {
 
 function isSameModel(left: PiModel, right: PiModel): boolean {
 	return left.provider === right.provider && left.id === right.id;
+}
+
+export function normalizeAdditionalDirectories(
+	cwd: string,
+	directories: readonly string[] | undefined,
+): string[] {
+	if (!directories || directories.length === 0) return [];
+	const seen = new Set<string>([cwd]);
+	const result: string[] = [];
+	for (const raw of directories) {
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const resolved = ensureAbsolutePath(trimmed, cwd);
+		if (seen.has(resolved)) continue;
+		seen.add(resolved);
+		result.push(resolved);
+	}
+	return result;
+}
+
+export function formatAdditionalDirectoriesPrompt(
+	directories: readonly string[],
+): string | undefined {
+	if (directories.length === 0) return undefined;
+	const list = directories.map((dir) => `- ${dir}`).join("\n");
+	return `Additional Xcode workspace directories in scope:\n${list}`;
 }
 
 function summarizeProviders(

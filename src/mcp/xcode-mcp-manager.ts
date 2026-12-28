@@ -9,6 +9,8 @@ export class XcodeMcpManager {
 	private readonly connectedServers: ConnectedXcodeMcpServer[] = [];
 	private readonly customTools: Array<ToolDefinition<any, any, any>> = [];
 	private readonly toolServers = new Map<string, string>();
+	private readonly readOnlyTools = new Set<string>();
+	private readonly mutatingTools = new Set<string>();
 	private failedServers: string[] = [];
 
 	private constructor(private readonly logger: DebugLogger) {}
@@ -29,42 +31,62 @@ export class XcodeMcpManager {
 		if (stdioServers.length === 0) return undefined;
 
 		const manager = new XcodeMcpManager(logger);
-		for (const server of stdioServers) {
-			try {
-				const connected = await connectWithRetry(server, cwd, logger);
-				if (!connected) continue;
-				manager.connectedServers.push(connected);
-				const selectedTools = manager.claimToolNames(
-					connected.name,
-					filterMcpTools(
-						connected.tools,
-						options.xcodeMcpTools,
-						options.excludeXcodeMcpTools,
-					),
-				);
-				logger.log("Selected Xcode MCP tools", {
-					server: connected.name,
-					discoveredToolCount: connected.tools.length,
-					selectedToolCount: selectedTools.length,
-					allowlist: options.xcodeMcpTools,
-					denylist: options.excludeXcodeMcpTools,
-					selectedTools: selectedTools.map((tool) => tool.name),
-					skippedTools: connected.tools
-						.filter((tool) => !selectedTools.includes(tool))
-						.map((tool) => tool.name),
-				});
-				manager.customTools.push(
-					...adaptXcodeMcpTools(
-						connected.name,
-						connected.client,
-						selectedTools,
-						logger,
-					),
-				);
-			} catch (error) {
-				logger.error("Failed to connect MCP server", error);
-				manager.failedServers.push(server.name);
+		const connectionResults = await Promise.all(
+			stdioServers.map(async (server) => {
+				try {
+					const connected = await connectWithRetry(server, cwd, logger);
+					return { server, connected };
+				} catch (error) {
+					logger.error("Failed to connect MCP server", error);
+					return { server, failed: true as const };
+				}
+			}),
+		);
+		for (const result of connectionResults) {
+			if ("failed" in result) {
+				manager.failedServers.push(result.server.name);
+				continue;
 			}
+			const connected = result.connected;
+			if (!connected) continue;
+			manager.connectedServers.push(connected);
+			const selectedTools = manager.claimToolNames(
+				connected.name,
+				filterMcpTools(
+					connected.tools,
+					options.xcodeMcpTools,
+					options.excludeXcodeMcpTools,
+				),
+			);
+			for (const tool of selectedTools) {
+				if (
+					tool.annotations?.destructiveHint === true ||
+					tool.annotations?.readOnlyHint === false
+				) {
+					manager.mutatingTools.add(tool.name);
+				} else if (tool.annotations?.readOnlyHint === true) {
+					manager.readOnlyTools.add(tool.name);
+				}
+			}
+			logger.log("Selected Xcode MCP tools", {
+				server: connected.name,
+				discoveredToolCount: connected.tools.length,
+				selectedToolCount: selectedTools.length,
+				allowlist: options.xcodeMcpTools,
+				denylist: options.excludeXcodeMcpTools,
+				selectedTools: selectedTools.map((tool) => tool.name),
+				skippedTools: connected.tools
+					.filter((tool) => !selectedTools.includes(tool))
+					.map((tool) => tool.name),
+			});
+			manager.customTools.push(
+				...adaptXcodeMcpTools(
+					connected.name,
+					connected.client,
+					selectedTools,
+					logger,
+				),
+			);
 		}
 
 		logger.log("MCP manager ready", {
@@ -91,6 +113,14 @@ export class XcodeMcpManager {
 		return server ? `mcp__${server}__${toolName}` : undefined;
 	}
 
+	isReadOnlyTool(toolName: string): boolean {
+		return this.readOnlyTools.has(toolName);
+	}
+
+	isMutatingTool(toolName: string): boolean {
+		return this.mutatingTools.has(toolName);
+	}
+
 	async dispose(): Promise<void> {
 		const closePromises: Array<Promise<void>> = [];
 		for (const server of this.connectedServers) {
@@ -100,6 +130,8 @@ export class XcodeMcpManager {
 		this.connectedServers.length = 0;
 		this.customTools.length = 0;
 		this.toolServers.clear();
+		this.readOnlyTools.clear();
+		this.mutatingTools.clear();
 	}
 
 	private claimToolNames<TTool extends { name: string }>(

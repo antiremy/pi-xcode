@@ -2,15 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- Add `pi-xcode --doctor` and `/xcode-doctor` to check Node.js, Xcode 27+, `mcpbridge`, launcher targets, and authenticated Pi models.
+- Copy the launcher path to the macOS clipboard when running `/xcode-setup`.
+- Support ACP `additionalDirectories` on session creation and reopen, adding sibling workspace directories to Pi's system prompt.
+
 ### Changed
 
 - New sessions start faster. Pi now sets itself up while Xcode lists its tools, instead of after.
+- Multiple stdio MCP servers now connect concurrently, and Apple's Xcode skill path is cached per Xcode process across conversations.
 - Xcode tool descriptions no longer go to the model twice. The system prompt now holds only the first sentence of each one. The full text still comes with the tool itself.
+- `--xcode-file-writes` now also routes Pi's `read` tool through Xcode's `fs/read_text_file` (with automatic disk fallback for images and outside-workspace files) and skips redundant baseline reads.
+- `WebSearch` and `web_search_alias` now forward directly to Pi's `web_search` tool when present, and stay hidden when no `web_search` tool is installed.
+- Debug logs are now batched asynchronously and rotated to `debug.log.1` when `debug.log` exceeds 10 MB.
 
 ### Fixed
 
 - A slow Xcode no longer leaves a session without its tools so easily. `pi-xcode` now tries the connection a second time. If that fails too, it says so in the chat with your first message.
-- A failed Xcode tools connection is now closed instead of left running.
+- A failed Xcode tools connection is now closed instead of left running, and closing stdin now cleanly disposes active sessions and `mcpbridge` subprocesses.
+- Approving or rejecting `ExitPlanMode` no longer triggers a second plan-approval prompt at the end of the same turn.
+- Calling `EnterPlanMode` now updates Xcode's mode picker to Plan, and Plan mode keeps read-only Xcode MCP tools such as `XcodeGlob`, `XcodeGrep`, and `XcodeRefreshCodeIssuesInFile` available.
+- `TodoWrite` / `todo_write` now emits a single `TodoWrite` card and `plan` update (without an orphaned completion update) and clears Xcode's plan panel when given an empty `todos` list.
+- Background subagent `write` calls with relative file paths now diff properly against `HEAD` using non-blocking async git lookups.
 
 ## 0.3.0 - 2026-12-22
 
